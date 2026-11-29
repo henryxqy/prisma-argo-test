@@ -1,25 +1,23 @@
-import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-// The application shell and tests have zero external dependencies. The real
-// Prisma build tools are installed on the build runner, never in the app VM.
-// Save the resolved tools and lockfile there so the official deploy action
-// can discover the project's own Prisma CLI and run npm ci consistently.
-const require = createRequire(import.meta.url);
+// The application shell and tests have zero external dependencies. The Prisma
+// build tools are declared in package.json and installed with npm ci; this
+// only installs them from the manifest when they are genuinely absent, and
+// never edits the manifest itself (require.resolve cannot see ESM-only
+// packages such as @prisma/compute and prisma/config).
 const packages = ['@prisma/composer', '@prisma/composer-prisma-cloud', '@prisma/compute', 'prisma'];
-const entryPoints = ['@prisma/composer/config', '@prisma/composer-prisma-cloud', '@prisma/compute', 'prisma/config'];
 
 export function bootstrap() {
-  const missing = entryPoints.some(specifier => {
-    try { require.resolve(specifier); return false; } catch { return true; }
-  });
+  const missing = packages.some(name => !existsSync(
+    fileURLToPath(new URL(`../node_modules/${name}/package.json`, import.meta.url)),
+  ));
   if (!missing) return;
-  console.log('[build] Installing the official Prisma build tools from npm.');
-  const result = spawnSync('npm', [
-    'install', '--save-dev', '--save-exact', '--no-audit', '--no-fund',
-    ...packages.map(name => `${name}@latest`),
-  ], { cwd: fileURLToPath(new URL('../', import.meta.url)), stdio: 'inherit', shell: false });
+  console.log('[build] Installing the declared Prisma build tools from the manifest.');
+  const result = spawnSync('npm', ['install', '--no-audit', '--no-fund'], {
+    cwd: fileURLToPath(new URL('../', import.meta.url)), stdio: 'inherit', shell: false,
+  });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`Prisma tool installation failed (${result.status}). See the preceding npm error.`);
 }
