@@ -1,25 +1,21 @@
-import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 
-// The application shell and tests have zero external dependencies. The real
-// Prisma build tools are installed on the build runner, never in the app VM.
-// Save the resolved tools and lockfile there so the official deploy action
-// can discover the project's own Prisma CLI and run npm ci consistently.
-const require = createRequire(import.meta.url);
+// The Prisma build tools are declared with exact versions in package.json and
+// installed with npm ci/install. This only repairs a tree that is missing one
+// of them; it never re-resolves versions, so the pins in package.json hold.
 const packages = ['@prisma/composer', '@prisma/composer-prisma-cloud', '@prisma/compute', 'prisma'];
-const entryPoints = ['@prisma/composer/config', '@prisma/composer-prisma-cloud', '@prisma/compute', 'prisma/config'];
 
 export function bootstrap() {
-  const missing = entryPoints.some(specifier => {
-    try { require.resolve(specifier); return false; } catch { return true; }
-  });
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  const missing = packages.some(name => !existsSync(path.join(root, 'node_modules', name, 'package.json')));
   if (!missing) return;
-  console.log('[build] Installing the official Prisma build tools from npm.');
-  const result = spawnSync('npm', [
-    'install', '--save-dev', '--save-exact', '--no-audit', '--no-fund',
-    ...packages.map(name => `${name}@latest`),
-  ], { cwd: fileURLToPath(new URL('../', import.meta.url)), stdio: 'inherit', shell: false });
+  console.log('[build] Installing the Prisma build tools declared in package.json.');
+  const result = spawnSync('npm', ['install', '--no-audit', '--no-fund'], {
+    cwd: root, stdio: 'inherit', shell: false,
+  });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`Prisma tool installation failed (${result.status}). See the preceding npm error.`);
 }
