@@ -33,7 +33,7 @@ async function runtime(options = {}) {
   const selected = await ports();
   return new ArgoRuntime(values, {
     ports: selected, log() {},
-    policy: { sessionMs: 8000, tickMs: 35, restartBaseMs: 20, verifyEveryMs: 70, disconnectedMs: 1500, ...options.policy },
+    policy: { tickMs: 35, restartBaseMs: 20, verifyEveryMs: 70, disconnectedMs: 1500, ...options.policy },
     prepare: async () => ({ xray: { command: process.execPath,args:[fixture,'xray'] }, tunnel: { command: process.execPath,args:[fixture,options.flaky?'tunnel-flaky':'tunnel'] } }),
     checkHostname: async (_config,nonce) => {
       const r=await fetch(`http://127.0.0.1:${selected.origin}/__argo_probe/${nonce}`);
@@ -92,6 +92,20 @@ test('Management routes are authenticated; public status cannot leak credentials
   assert.equal((await handler(internal)).status,202);assert.equal(calls,1);
 });
 
+test('Chinese HTML survives ASCII Unicode escaping in the bundled module', async () => {
+  const source=await fs.readFile(new URL('../src/argo-web.mjs',import.meta.url),'utf8');
+  // Reproduce a bundler emitting ASCII Unicode escapes in JavaScript source.
+  const ascii=source.replace(/[^\x00-\x7f]/g,char=>'\\u'+char.charCodeAt(0).toString(16).padStart(4,'0'))
+    .replace("'./argo-config.mjs'",JSON.stringify(new URL('../src/argo-config.mjs',import.meta.url).href));
+  const compiled=await import('data:text/javascript;base64,'+Buffer.from(ascii).toString('base64'));
+  const response=await compiled.createArgoHandler({config:null})(new Request('https://app.example/'));
+  const html=await response.text();
+  assert.match(html,/固定 Argo 隧道/);
+  assert.match(html,/验证管理密钥/);
+  assert.doesNotMatch(html,/\\u[0-9a-f]{4}/i);
+  new Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
+});
+
 test('Lifecycle runs real children, restarts an exited connector, and cleans up ports and secrets', {timeout:10_000}, async () => {
   const r=await runtime(); const work=r.start();
   try {
@@ -120,12 +134,35 @@ test('A hostname proof failure never reports readiness', {timeout:8000}, async (
   } finally {await r.stop();}
 });
 
-test('Fixed deadline is not extended by status requests and terminates the session', {timeout:8000}, async () => {
-  const r=await runtime({policy:{sessionMs:1000,tickMs:25,restartBaseMs:10,verifyEveryMs:60,disconnectedMs:1500}});
-  const work=r.start(),deadline=r.state.deadlineAt;
-  await until(()=>r.records.tunnel?.child);
-  for(let i=0;i<20;i++)assert.equal(r.status().deadlineAt,deadline);
-  await work;assert.equal(r.status().phase,'expired');assert.equal(r.work,null);assert.equal(r.status().ready,false);
+test('A healthy run stays active beyond the former 15-minute boundary until manual stop', {timeout:8000}, async () => {
+  let advance=0;
+  const r=await runtime({now:()=>Date.now()+advance});
+  const work=r.start();
+  try {
+    await until(()=>r.status().ready);
+    advance=16*60*1000;
+    for(let i=0;i<20;i++){
+      const state=r.status();
+      assert.equal(state.active,true);assert.equal(state.ready,true);
+      assert.ok(state.runningSeconds>=16*60);assert.equal(state.timeLimitSeconds,null);
+      assert.equal('deadlineAt' in state,false);assert.equal('remainingSeconds' in state,false);
+    }
+    r.assertActive();assert.equal(r.controller.signal.aborted,false);assert.equal(r.start(),work);
+  } finally {await r.stop();}
+  await work;assert.equal(r.status().phase,'stopped');assert.equal(r.work,null);
+});
+
+test('The keep-awake hook follows one run promise and is released by manual stop', async () => {
+  let release,held,count=0;
+  const work=new Promise(resolve=>{release=resolve;});
+  const fake={config,work:null,status:()=>({ready:false}),start(){this.work=work;return work;},requestStop(){},async stop(){release();await work;this.work=null;}};
+  const handler=createArgoHandler(fake,{hold(...args){held=args;count++;}});
+  const action=path=>handler(new Request('https://app.example'+path,{method:'POST',headers:{Authorization:'Bearer '+config.adminKey,'X-Argo-Action':'1'}}));
+  assert.equal((await action('/api/start')).status,202);
+  assert.equal((await action('/api/start')).status,200);
+  assert.equal(count,1);assert.equal(held.length,1);assert.equal(held[0],work);
+  let settled=false;work.then(()=>{settled=true;});await Promise.resolve();assert.equal(settled,false);
+  assert.equal((await action('/api/stop')).status,200);assert.equal(settled,true);
 });
 
 test('An abort during preparation cleans up and starts no native process', {timeout:8000}, async () => {
@@ -134,17 +171,19 @@ test('An abort during preparation cleans up and starts no native process', {time
   const dir=r.dir;await r.stop();assert.equal(Object.keys(r.records).length,0);await assert.rejects(fs.stat(dir));
 });
 
-test('Repeated native exits stop at the per-session restart limit', {timeout:10_000}, async () => {
+test('Repeated native exits stop at the per-session restart limit', {timeout:10_000}, async t => {
   const r=await runtime({flaky:true});
+  t.after(()=>r.stop());t.signal.addEventListener('abort',()=>r.requestStop(),{once:true});
   await r.start();assert.equal(r.status().phase,'failed');assert.equal(r.state.restarts.tunnel,3);
   assert.match(r.state.error,/3-restart/);assert.equal(r.status().ready,false);
 });
 
-test('A child that stays alive without a listener is restarted and bounded', {timeout:10_000}, async () => {
+test('A child that stays alive without a listener is restarted and bounded', {timeout:10_000}, async t => {
   const r=await runtime({
-    policy:{sessionMs:6000,tickMs:25,restartBaseMs:10,verifyEveryMs:70,disconnectedMs:140},
+    policy:{tickMs:25,restartBaseMs:10,verifyEveryMs:70,disconnectedMs:140},
     prepare:async()=>({xray:{command:process.execPath,args:[fixture,'xray-idle']},tunnel:{command:process.execPath,args:[fixture,'tunnel']}}),
   });
+  t.after(()=>r.stop());t.signal.addEventListener('abort',()=>r.requestStop(),{once:true});
   await r.start();assert.equal(r.status().phase,'failed');assert.equal(r.state.restarts.xray,3);
   assert.match(r.state.error,/3-restart/);assert.equal(r.status().ready,false);
 });

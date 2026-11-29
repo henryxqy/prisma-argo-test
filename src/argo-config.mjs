@@ -1,6 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
-export const SESSION_MS = 15 * 60 * 1000;
 export const PORTS = Object.freeze({ origin: 8001, xray: 3001, metrics: 20241 });
 export const VERSIONS = Object.freeze({ cloudflared: '2026.11.2', xray: '26.11.9' });
 

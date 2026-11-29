@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Prisma fixed Argo tunnel: authenticated, bounded 15-minute connection trial",
+  "description": "Prisma fixed Argo tunnel with manual start/stop, connection checks and no session time limit",
   "engines": {
     "node": ">=24.11.0"
   },

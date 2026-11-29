@@ -11,11 +11,11 @@ const runtime = new ArgoRuntime({
   adminKey: input.adminKey?.expose(),
 });
 const handler = createArgoHandler(runtime, {
-  hold: (work: Promise<unknown>, milliseconds: number) => waitUntil(work, { signal: AbortSignal.timeout(milliseconds) }),
+  hold: (work: Promise<unknown>) => waitUntil(work),
 });
 
 Bun.serve({ port: service.port(), hostname: '0.0.0.0', fetch: handler });
-console.log('[argo] HTTP ready. Open the page to start a fixed 15-minute tunnel trial.');
+console.log('[argo] HTTP ready. Start the fixed tunnel from the management page; no session time limit.');
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => { void runtime.stop().finally(() => process.exit(0)); });
 }

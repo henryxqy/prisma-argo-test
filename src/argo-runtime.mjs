@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { PORTS, SESSION_MS, readArgoConfig, redact, xrayConfig } from './argo-config.mjs';
+import { PORTS, readArgoConfig, redact, xrayConfig } from './argo-config.mjs';
 import { createOrigin, edgeReady, prepareNative, verifyForwarding, verifyHostname } from './argo-network.mjs';
 import { runExecutable, tcpCheck } from './checks.mjs';
 
@@ -34,14 +34,15 @@ export class ArgoRuntime {
     this.loaded = readArgoConfig(values);
     this.config = this.loaded.config;
     this.ports = options.ports || PORTS;
-    this.policy = { sessionMs: SESSION_MS, tickMs: 5000, restartBaseMs: 2000, disconnectedMs: 60_000, verifyEveryMs: 30_000, ...options.policy };
+    this.policy = { tickMs: 5000, restartBaseMs: 2000, disconnectedMs: 60_000, verifyEveryMs: 30_000, ...options.policy };
+    this.now = options.now || Date.now;
     this.prepare = options.prepare || prepareNative;
     this.checkEdge = options.checkEdge || edgeReady;
     this.checkHostname = options.checkHostname || verifyHostname;
     this.checkForwarding = options.checkForwarding || verifyForwarding;
     this.writeLog = options.log || console.log;
     this.instance = randomUUID(); this.work = null; this.records = {}; this.logs = [];
-    this.state = { phase: 'idle', startedAt: null, deadlineAt: null, finishedAt: null, xrayListening: false, edgeConnected: false, hostnameVerified: false, endToEndVerified: false, lastCheckedAt: null, error: null, restarts: { xray: 0, tunnel: 0 } };
+    this.state = { phase: 'idle', startedAt: null, finishedAt: null, xrayListening: false, edgeConnected: false, hostnameVerified: false, endToEndVerified: false, lastCheckedAt: null, error: null, restarts: { xray: 0, tunnel: 0 } };
   }
 
   log(message) {
@@ -52,19 +53,16 @@ export class ArgoRuntime {
   }
 
   status(includeLogs = false) {
-    const now = Date.now();
-    const expired = this.work && now >= this.state.deadlineAt;
-    if (expired && !this.controller.signal.aborted) this.requestStop('expired');
-    const remaining = this.work ? Math.max(0, Math.ceil((this.state.deadlineAt - now) / 1000)) : 0;
-    const ready = !!this.work && !this.controller.signal.aborted && !!remaining &&
+    const runningSeconds = this.work ? Math.max(0, Math.floor((this.now() - Date.parse(this.state.startedAt)) / 1000)) : 0;
+    const ready = !!this.work && !this.controller.signal.aborted &&
       this.state.xrayListening && this.state.edgeConnected && this.state.hostnameVerified && this.state.endToEndVerified;
     return {
       instance: this.instance, configured: !!this.config, missing: this.loaded.missing,
       configurationError: this.loaded.error, domain: this.config?.argoDomain || null,
-      ...this.state, phase: expired ? 'expired' : this.state.phase,
-      active: !!this.work, remainingSeconds: remaining, ready,
+      ...this.state,
+      active: !!this.work, runningSeconds, timeLimitSeconds: null, ready,
       publicOrigin: 'http://127.0.0.1:8001',
-      note: '15-minute trial; readiness requires a real forwarding check. This does not guarantee long-term availability.',
+      note: 'No application session time limit. Manual stop and fault protection remain active; platform availability is not guaranteed.',
       ...(includeLogs ? { logs: [...this.logs] } : {}),
     };
   }
@@ -74,16 +72,15 @@ export class ArgoRuntime {
     if (!this.config) throw Error(this.loaded.error);
     this.controller = new AbortController(); this.stopReason = null; this.logs = [];
     this.nonce = randomBytes(24).toString('hex'); this.records = {};
-    const now = Date.now();
-    Object.assign(this.state, { phase: 'starting', startedAt: new Date(now).toISOString(), deadlineAt: now + this.policy.sessionMs, finishedAt: null, xrayListening: false, edgeConnected: false, hostnameVerified: false, endToEndVerified: false, lastCheckedAt: null, error: null, restarts: { xray: 0, tunnel: 0 } });
-    this.deadlineTimer = setTimeout(() => this.requestStop('expired'), this.policy.sessionMs);
+    const now = this.now();
+    Object.assign(this.state, { phase: 'starting', startedAt: new Date(now).toISOString(), finishedAt: null, xrayListening: false, edgeConnected: false, hostnameVerified: false, endToEndVerified: false, lastCheckedAt: null, error: null, restarts: { xray: 0, tunnel: 0 } });
     this.work = this.run().catch(error => {
       if (!this.stopReason) {
         this.state.phase = 'failed'; this.state.error = redact(error?.message || error, this.config, [this.nonce]);
         this.log(`Session failed: ${this.state.error}`);
       }
     }).finally(async () => {
-      this.controller.abort(); clearTimeout(this.deadlineTimer);
+      this.controller.abort();
       await Promise.all(Object.values(this.records).map(record => terminate(record.child)));
       await this.origin?.close().catch(error => this.log(`Origin cleanup: ${error.message}`));
       this.origin = null;
@@ -108,7 +105,6 @@ export class ArgoRuntime {
   async stop() { this.requestStop(); await this.work; }
 
   assertActive() {
-    if (Date.now() >= this.state.deadlineAt) this.requestStop('expired');
     this.controller.signal.throwIfAborted();
   }
 
@@ -173,7 +169,7 @@ export class ArgoRuntime {
       tunnel: ['tunnel', '--edge-ip-version', 'auto', '--no-autoupdate', '--protocol', 'http2', '--metrics', `127.0.0.1:${this.ports.metrics}`, 'run', '--token-file', tokenFile],
     };
     this.launch('xray'); this.launch('tunnel');
-    this.log(`Fixed tunnel origin must be http://127.0.0.1:${this.ports.origin}; session has a fixed deadline`);
+    this.log(`Fixed tunnel origin must be http://127.0.0.1:${this.ports.origin}; no session time limit; stop manually`);
     let disconnectedSince = Date.now(), xrayUnhealthySince = Date.now(), lastVerify = 0;
     while (!this.controller.signal.aborted) {
       this.assertActive();
