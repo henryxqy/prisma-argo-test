@@ -1,102 +1,126 @@
-# Prisma Argo 兼容性预检包
+# Prisma 固定 Argo 隧道：15 分钟试运行版
 
-这是为 **Prisma Compute** 准备的独立检测项目。先确认平台能否运行 cloudflared / Xray，再决定是否移植现有 Argo 程序。
+基于你上传的 `prisma-argo-test` 已部署版本修改。保留 `appRoot('dunkirk')`、服务 `probe`、公开地址资源 `probePage`、新加坡区域、现有 GitHub 工作流和 Prisma / Effect 的固定依赖版本。
 
-**这个版本不会启动隧道，不生成节点订阅，不包含你的域名、Token、UUID，不修改现有 orkestr / Fly / Cloady 应用。检测通过也不等于 Argo 已能正常使用。**
+本版用真实固定隧道测试 **VLESS + WebSocket + TLS**。每轮从点击启动开始计时 **15 分钟**，到期停止 cloudflared、Xray 和本机转发服务，删除临时凭据并释放后台保活。不启动临时 Quick Tunnel，不自动延长时间，也不保证全天候在线。
 
-## 通过 GitHub 网页上传
+## 1. 更新现有 GitHub 仓库
 
-1. 解压 ZIP，进入其中的 `prisma-argo-probe` 文件夹。
-2. 在 GitHub 新建仓库，例如 `prisma-argo-test`，分支使用 `main`。
-3. 点击 **Add file → Upload files**，上传这个文件夹**里面的所有文件和子文件夹**。不要上传 ZIP 本身，也不要把外层文件夹套在仓库里。
-4. 提交后，仓库首页应直接看到 `package.json`、`package-lock.json`、`module.ts`、`prisma.config.ts`、`src`、`scripts`、`test` 和 `.github`。
-5. 根目录的 npm 锁文件是真实生成的有效文件，用来解决包管理器无法识别的问题。不要删除它，也不要再额外上传 Yarn / pnpm / Bun 的锁文件。
+收到的 `prisma-argo-fixed-update.zip` 是**更新包，不是独立新仓库**。
 
-## 导入 Prisma
+1. 解压，进入 `prisma-argo-fixed-update` 文件夹。
+2. 打开你原来的 `henryxqy/prisma-argo-test` 仓库。
+3. 点击 **Add file → Upload files**，把解压文件夹**里面的所有文件和子文件夹**拖入上传区。
+4. 确认根目录是 `package.json`、`package-lock.json`、`module.ts`、`index.js`、`src`、`test` 等，不要额外套一层目录。
+5. 提交到 `main`。新增内容会与原仓库合并；保留原有的 `scripts` 和其他文件。本次不修改 `.github`，因此无需再次上传隐藏文件夹。
 
-1. 在 Prisma Console 的新项目中选择这个**新仓库**，根目录使用仓库根目录（`.`）。
-2. 允许 Prisma GitHub App 访问仓库。若 Console 创建了设置部署的 Pull Request，查看其中变更；已有的 `module.ts` 和 `prisma.config.ts` 是本包的 Composer 声明，应该保留。不要同时运行两份重复的部署工作流。
-3. 本包已经带有 `.github/workflows/prisma-deploy.yml`，通过官方 OIDC 连接部署，不需要填写 Fly Token 或 Cloudflare Token。连接好项目后，在 GitHub **Actions → Prisma Probe Deploy → Run workflow** 启动一次。
-4. 默认区域为 `ap-southeast-1`。如 Console 中选择其他区域，在**新仓库**的 `prisma.config.ts` 中同步修改；使用该平台当前支持的区域。
-5. 构建命令使用 **`npm run build`**。Prisma 不使用 Dockerfile，也不直接运行 `npm start`；Composer 声明指向构建产生的 `dist/server.mjs`。
-6. 部署日志必须出现实际的服务地址。仅有绿色 Actions、但日志出现 `skipped-no-credential`，表示仓库尚未与 Prisma 项目连接，未完成部署。
+`arktype 2.2.10` 原本已在上传版本的锁文件中，本次将它声明为直接依赖，用于 Composer 输入 schema。SDK 没有升级。请同时上传 `package.json` 和 `package-lock.json`。
 
-Prisma 的 SDK / Console 接口可能更新。若导入或构建失败，复制错误日志；这属于部署适配问题，尚不能据此认定 native 程序被禁止。不要把之前项目的 Token 填进日志。
+## 2. 在 Prisma 设置四个生产环境变量
 
-## 部署后怎样检测
+这些是**服务运行配置**，不是 GitHub Actions Secrets，也不是 Prisma 管理 API 的 `PRISMA_SERVICE_TOKEN`。
 
-1. 打开 Prisma 分配的服务网址。
-2. 点击页面的 **开始检测**，保持页面打开，通常需要 1–2 分钟。
-3. 完成后点击 **下载检测报告**，保存 `prisma-argo-report.json`。
-4. 将报告或失败项截图交给协助排查的人。
-
-检测包含：
-
-- 临时文件能否写入。
-- 能否启动当前 runtime 的子进程。
-- 能否监听本机端口并通过回环访问。
-- `region1.v2.argotunnel.com` 和 `region2.v2.argotunnel.com` 的 DNS 解析。
-- 到上述两个 Cloudflare 主机的出站 **TCP 7844** 连接。
-- 从 Cloudflare 官方 GitHub 下载相应架构的 Linux cloudflared，执行 `--version`。
-- 从 XTLS 官方 GitHub 下载 Xray ZIP，检查解压内容及 CRC，执行 `version`。
-
-只支持 Linux x64 / arm64 的 native 检测。每份下载上限 96 MiB，单次下载最多等待 35 秒，版本命令最多 6 秒；超时子进程会被终止。每个实例最多启动一轮，后续点击返回已有结果，重启或换实例后才可重新检测。临时文件会在完成后清理。
-
-检测任务使用短时 `waitUntil` 保活（最多 135 秒），结束后不继续占用保活接口。这里没有定时访问脚本或无限后台循环。检测仍会消耗平台的少量 CPU、内存和网络额度。
-
-## 怎么解释结果
-
-| 结果 | 含义 |
+| 变量名 | 填写内容 |
 | --- | --- |
-| 网页可访问 | 仅证明 HTTP 服务启动了 |
-| 预检通过 | 本次实例中，文件、子进程、回环、DNS、TCP 和两个版本命令都通过 |
-| native 下载 HTTP 403 / 超时 | 可能是官方 GitHub 下载链路或出站网络限制；还没实际执行该程序 |
-| `EACCES` / `EPERM` | 检查临时目录的执行权限及平台对子进程的限制 |
-| `ENOEXEC` / 缺少动态链接器 | 检查 CPU 架构、二进制格式及运行库 |
-| TCP 7844 失败 | 当前测试无法建立隧道所需的 TCP 出站连接 |
-| 报告各项通过 | **仍未验证** Cloudflare 握手、Token、代理转发、WebSocket 源站、长期在线或休眠后恢复 |
+| `ARGO_AUTH` | Cloudflare 固定隧道对应的完整 Tunnel Token；只填写 Token，不填整条安装命令 |
+| `ARGO_DOMAIN` | 该隧道发布的域名，例如 `argo.example.com`，不带 `https://`、端口和路径 |
+| `UUID` | 标准 UUID，用于节点认证；可以继续用你自己的 UUID |
+| `ADMIN_KEY` | 自己设置的随机管理密钥，至少 24 位且不含空格；与 Tunnel Token 分开设置 |
 
-不会从网页接收任意主机、任意下载 URL、任意文件路径或任意 shell 命令；只访问代码中列明的官方目标。不要把本工具当成通用远程命令执行服务。
+进入 **Prisma Console → 当前项目 → Compute → Environment variables**，选择 **Production** 范围添加或更新上述值。Console 页面名称可能略有变化；确认是在当前 `dunkirk` 项目，而不是其他工作区或预览分支。
 
-## 构建工具与锁文件说明
+页面中“首次配置说明 → 生成 UUID 和管理密钥”可在你的浏览器本地生成后两项。生成值只显示在页面上，不会自动上传或保存；复制到平台并自行保存。
 
-项目的本地 HTTP 服务、检测逻辑和测试只使用 Node/Bun 内置模块，根 `package.json` 没有第三方依赖，`package-lock.json` 与其一致，可用 `npm ci` 校验。
+如果网页没有环境变量编辑入口，可以使用 Prisma CLI，在项目根目录登录、连接已有项目后，通过 CLI 设置。这里没有要求你使用 VPS，也不要求把 Token 发到聊天或放进 GitHub 源码。
 
-自带工作流先运行 `npm run prepare:prisma`，使用 npm 安装官方的 `@prisma/composer`、`@prisma/composer-prisma-cloud`、`@prisma/compute` 和 `prisma` 构建工具（`--save-dev --save-exact`）。这会在构建机器上更新 `package.json` 和 `package-lock.json`，使官方部署 Action 能发现本项目的 Prisma CLI，并用生成的完整锁文件执行 `npm ci`。随后 `npm run build` 由 Bun 将入口及 SDK 打包成单文件；单独执行构建也会先检查和安装这些工具。
+修改平台变量**不会自动触发重新部署**。填好后，去 GitHub **Actions → Prisma Probe Deploy → Run workflow**，选择 `main`，重新运行一次。若该工作流的名称被平台改过，运行当前实际负责部署 Prisma 的那个工作流。
 
-安装发生在构建机器，不发生在运行中的 Compute 实例，也不会自动提交回 GitHub。每次新的构建机器首次准备工具时采用官方当前 `latest`，因此**ZIP 内没有锁定 SDK 的完整依赖树，不保证跨次构建可复现**；这是一份短期兼容性探针，成功适配后应另行提交生成的 SDK 版本和完整锁文件。不要把 ZIP 内的根锁文件理解成 SDK 的完整锁文件。保留自带工作流中的准备步骤；直接使用一份未经调整的默认工作流可能因缺少 Prisma CLI 声明而失败。
+四项都可暂时不填：HTTP 页面仍然可以部署，页面会列出缺少项；变量未填齐或格式无效时不会启动隧道。Composer 通过 `variable()` / `variable.secret()` 将它们绑定到服务输入，服务通过 `service.input()` 读取。
 
-自带 GitHub workflow 会安装 Node 24 和 Bun，执行测试和构建，并调用官方 `prisma/cloud-deploy-action@v1`。本包不创建数据库，不使用其他项目的部署密钥。
+### CLI 设置的可选方式
 
-## 本地预览（可选）
-
-需要 Node.js 24.11+：
+安装好项目依赖并登录 Prisma 后，下面的 Bash 命令逐项让你输入值，避免把值直接写在命令参数或命令历史中。`dunkirk` 必须是你现在已部署项目的名字。
 
 ```bash
-npm ci --ignore-scripts
-npm test
-npm start
+npx prisma auth login
+for name in ARGO_AUTH ARGO_DOMAIN UUID ADMIN_KEY; do
+  read -r -s -p "$name: " value
+  echo
+  export "$name=$value"
+  npx prisma project env add "$name" --project dunkirk --role production || break
+  unset "$name" value
+done
 ```
 
-访问 `http://localhost:3000`。本地结果只代表本地机器，不代表 Prisma。
+变量已存在时，使用 `project env update` 替代 `add`，不要重复创建。设置后仍需重新部署。CLI 命令用于有终端的电脑或服务器；没有终端时先使用 Console 的变量编辑页面。
 
-要构建 Prisma 入口，需要可访问 npm 的网络和 Bun：
+## 3. 检查 Cloudflare 固定隧道
 
-```bash
-npm run build
-```
+在 Cloudflare 对应隧道的 Published application / Public hostname 中，设置：
 
-## 已完成与未完成的验证
+- Hostname：与 `ARGO_DOMAIN` 完全一致。
+- Service 类型：**HTTP**。
+- Service 地址：**`http://127.0.0.1:8001`**。
 
-本包在交付前会运行本地 HTTP / 子进程超时 / 下载限制 / ZIP 校验等自动检查，并检查 ZIP 内容与 npm 锁文件。具体结果见 `VALIDATION.md`。
+该 Token 必须属于绑定这个域名的隧道。`locahost` 是拼写错误；这里使用 IP 地址以避免本机名称解析问题。本包使用 Token 管理的固定隧道，公网路由规则由 Cloudflare 管理，不会用本地 URL 参数覆盖远程规则。
 
-尚未登录你的 Prisma 账号、创建项目或进行真实云部署。交付环境访问 npm registry 受限，因此 Prisma SDK 安装、Bun 完整打包及 Composer 云端 API 兼容性需要在 GitHub Actions / Prisma 构建时验证。
+用于本轮测试的域名应路由到本次 Prisma 实例。同一隧道如果还有其他在线 connector，Cloudflare 可能把请求发到另一个源站：此时本包的“域名到本实例”检查会失败，而不会误报成功。可为本次测试创建独立隧道和域名，避免影响已有服务。
+
+如果域名配置了 Cloudflare Access 等额外认证，节点客户端及自检请求也必须满足对应访问要求；本包没有实现 Access 登录流程。
+
+## 4. 启动和查看结果
+
+1. 重新部署完成后，打开你已有的 Prisma 服务网址。
+2. 页面应变成“固定 Argo 隧道 · 15 分钟测试”。如仍显示旧的兼容性预检页，检查部署是否用了最新 `main` 提交。
+3. 在管理密钥框中填写你设置的 `ADMIN_KEY`，点击“验证管理密钥”。
+4. 点击“启动一轮测试”。页面立即返回，后台下载固定版本的官方二进制文件、验证 Xray 配置并启动进程。
+5. 等待四项状态：Xray 本机监听、Cloudflare 连接、域名到本实例、VLESS 实际转发。
+6. 点击“显示节点和订阅”，复制 `vless://` 到客户端，或导入页面给出的订阅网址。也可以下载订阅文件。
+7. 测试后点击“停止本实例测试”；忘记停止时，本轮会在 15 分钟到期后自动结束。
+8. 如有失败，点击“下载运行报告”，提供报告或页面失败项。不要提供 Tunnel Token、管理密钥或节点订阅。
+
+订阅在配置完整后即可生成，**生成订阅不代表节点已连通**。端到端检查通过后，仍建议在你的实际客户端验证。会话结束后，节点停止服务，订阅文件本身不会自动消失。
+
+订阅网址的秘密路径由管理密钥和 UUID 确定；修改其中任何一个并重新部署后，需要更新客户端订阅网址。页面中的节点 URL 本身包含 UUID，请自行保管。
+
+## 连接检查与恢复
+
+- 只监听回环地址：本机 HTTP 转发 `8001`、Xray WS `3001`、cloudflared metrics `20241`；Prisma 公网 HTTP 端口继续由 `service.port()` 提供。
+- cloudflared 固定使用 HTTP/2，Token 写入本轮私有目录中的 `0600` 文件，命令行只携带文件路径。
+- Xray 启动前执行 `run -test -config`。节点采用 VLESS WS，TLS 在 Cloudflare 公网入口终止。
+- 定期检查 Xray 实际监听和 cloudflared 的 `/ready`。不根据一条历史“Registered”日志永久判定在线。
+- 子进程退出后指数退避重启。进程仍存在，但监听或连接连续 60 秒不健康，也会终止并重启；每种进程每轮最多重启 3 次，超限停止该轮。
+- 域名验证使用每轮随机证明，确认真实公网请求回到这个实例及 `8001`，而不是其他网页。
+- VLESS 转发检查通过公网 `wss://` 连接隧道，认证 UUID，再经 Xray 请求 `example.com:80`，验证返回的 HTTP 响应。每次检测有限时和大小限制。
+- 本次 HTTP 测试目标失败、端口 80 被限制或 Cloudflare 额外拦截，可能造成最后一项失败；应结合其他三项和实际客户端结果排查。
+- 连接恢复后重新验证域名与实际转发，不沿用退出前的成功状态。
+- 到期、手动停止或收到正常终止信号时终止子进程、关闭升级连接、清理临时文件。异常强制销毁整个实例时，平台负责回收进程；不能保证退出回调一定执行。
+
+默认固定版本沿用你已经实际执行成功的版本：cloudflared `2026.11.2`、Xray `26.11.9`。仅从各自官方 GitHub Release 下载；下载有大小和超时限制，Xray ZIP 检查条目和 CRC，执行文件检查 ELF 格式。未实现发布者签名验证。WebSocket 在你此前的 Xray 日志中已有弃用提醒，本版使用它来验证现有客户端链路，不声称其为长期协议选择。
+
+## Prisma 上线时的边界
+
+Prisma Compute 的空闲实例会休眠。普通出站 Tunnel 流量是否能满足平台活跃条件、休眠后连接是否恢复，不能仅靠“二进制能执行”判断。
+
+本版在启动请求内用官方 `waitUntil` 为本轮有限任务保活，最多为一轮会话及清理留出 15 分 10 秒；它属于 best-effort，不提供跨实例重建、跨部署持久化、永不掉线或无限后台任务保证。状态请求和页面轮询不会延长本轮。会话结束后页面停止轮询。
+
+Prisma 公网入口不接收本版的 WS 代理连接；外部客户端连接 Cloudflare，cloudflared 通过出站隧道接收流量，再连接容器内的 WS 服务。Prisma 公网入口仍仅提供 HTTP 管理页面。
+
+如果页面里的实例 ID 变化，可能是平台更换/切换实例。管理密钥和订阅配置保持平台注入值，但会话和日志保存在各实例内存中；停止按钮只停止收到该请求的实例。每个实例都有固定截止时间，不会无限遗留。
+
+`/healthz` 只表示 HTTP 管理服务存活；`/readyz` 只有当前实例的本机监听、Cloudflare、域名和实际转发全部通过才返回 200。不要用 `/readyz` 取代部署的进程存活检查，否则未配置或未启动会话时会被当成容器故障。
+
+## 本地验证与尚未完成的验证
+
+`npm test` 可用 Node.js 24 运行，不依赖 Prisma 云账号；真实 native 测试需要 Linux x64 / arm64、出站网络、Cloudflare 配置及私有变量。
+
+交付前完成的检查和限制记录在 `VALIDATION.md`。本包没有包含你的实际域名、Tunnel Token、UUID 或管理密钥；未替你部署、设置平台变量或启动真实固定隧道。
 
 ## 官方资料
 
-- [Prisma Composer 入门](https://www.prisma.io/docs/composer/getting-started)
-- [Composer 服务公开 URL](https://www.prisma.io/docs/composer/deploying#make-a-service-public)
-- [GitHub 自动部署](https://www.prisma.io/docs/compute/deploy-on-push)
+- [Composer 服务输入和平台变量](https://www.prisma.io/docs/composer/service-input)
+- [Prisma 环境变量与重新部署](https://www.prisma.io/docs/compute/environment-variables)
 - [有限后台任务保活](https://www.prisma.io/docs/compute/keeping-instances-awake)
-- [Prisma 当前限制](https://www.prisma.io/docs/compute/limitations)
-- [Cloudflare Tunnel 出站网络要求](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/)
+- [Cloudflare Tunnel 运行参数](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/run-parameters/)
+- [Cloudflare connector readiness](https://developers.cloudflare.com/tunnel/guides/kubernetes/)
+- [Xray VLESS](https://xtls.github.io/en/config/inbounds/vless.html)

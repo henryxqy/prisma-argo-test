@@ -3,8 +3,10 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Bounded Prisma Compute compatibility checks for Cloudflare Tunnel; no credentials or active tunnel",
-  "engines": { "node": ">=24.11.0" },
+  "description": "Prisma fixed Argo tunnel: authenticated, bounded 15-minute connection trial",
+  "engines": {
+    "node": ">=24.11.0"
+  },
   "scripts": {
     "start": "node index.js",
     "build": "node scripts/build.mjs",
@@ -18,7 +20,8 @@
     "@prisma/composer-prisma-cloud": "0.40.0",
     "@prisma/orm-postgres": "8.0.0-rc.25",
     "effect": "4.1.4",
-    "pg": "^8.22.0"
+    "pg": "^8.22.0",
+    "arktype": "2.2.10"
   },
   "devDependencies": {
     "@types/pg": "^8.20.0",

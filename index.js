@@ -1,10 +1,15 @@
 // Local preview only. Prisma deployment starts the bundled src/server.ts.
 import http from 'node:http';
-import { createProbeHandler } from './src/web.mjs';
+import { ArgoRuntime } from './src/argo-runtime.mjs';
+import { createArgoHandler } from './src/argo-web.mjs';
 
 const port = Number(process.env.PORT || 3000);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
-const handler = createProbeHandler();
+const runtime = new ArgoRuntime({
+  argoAuth: process.env.ARGO_AUTH, argoDomain: process.env.ARGO_DOMAIN,
+  uuid: process.env.UUID, adminKey: process.env.ADMIN_KEY,
+});
+const handler = createArgoHandler(runtime);
 http.createServer(async (req, res) => {
   req.resume();
   try {
@@ -17,6 +22,7 @@ http.createServer(async (req, res) => {
     res.end(Buffer.from(await response.arrayBuffer()));
   } catch {
     res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Probe HTTP error');
+    res.end('Argo HTTP error');
   }
-}).listen(port, '0.0.0.0', () => console.log(`[probe] Local preview: http://localhost:${port}`));
+}).listen(port, '0.0.0.0', () => console.log(`[argo] Local preview: http://localhost:${port}`));
+for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => { void runtime.stop().finally(() => process.exit(0)); });
