@@ -5,7 +5,7 @@ import probeService from './src/service.ts';
 export default appRoot('prisma-argo-probe', ({ provision }) => {
   const probe = provision(probeService);
   provision(publicUrl({
-    id: 'probe-page',
+    id: 'probePage',
     url: publicUrl.prismaBuild(),
     target: probe.http,
   }));
