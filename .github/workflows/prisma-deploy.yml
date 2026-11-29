@@ -1,0 +1,45 @@
+name: Prisma Probe Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: prisma-probe-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+      - name: Install the dependency-free app shell
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify the probe logic
+        run: npm test
+      - name: Prepare the official Prisma build tools
+        run: npm run prepare:prisma
+      - name: Deploy to the connected Prisma project
+        id: deploy
+        uses: prisma/cloud-deploy-action@v1
+        with:
+          build-command: npm run build
+      - name: Show the connection result
+        env:
+          DEPLOY_OUTCOME: ${{ steps.deploy.outputs.outcome }}
+        run: |
+          if [ "$DEPLOY_OUTCOME" = 'skipped-no-credential' ]; then
+            echo 'Repository not connected. Connect it in Prisma Console and run this workflow again.' >&2
+            exit 1
+          fi
+          echo 'Inspect the preceding deploy report for a service URL.'
